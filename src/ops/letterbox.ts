@@ -44,6 +44,12 @@ export interface LetterboxParams {
   porchPost: number; porchGap: number; porchH: number; porchBeam: number;
   gableBand: number; barge: number; battenPitch: number; battenW: number; bayDepth: number;
   roofRib: number; ribDepth: number;
+  roofStyle: 'corrugated' | 'ribs';  // corrugated = ball nose raster of a sine; ribs = E017 grooves
+  roofT: number;        // roof panel thickness
+  corrTool: 'E010' | 'E026';         // ball nose: E010 6mm (default) or E026 3mm
+  corrPitch: number;    // corrugation wavelength (crest to crest)
+  corrDepth: number;    // crest to trough
+  corrStep: number;     // ball nose stepover across the ribs
   chimney: boolean; chimneyW: number; chimneyUp: number; chimneyX: number;
   plaqueW: number; plaqueH: number;
   slotHeightTarget: number;  // NZ Post: slot 900..1200 above ground
@@ -59,12 +65,14 @@ export const DEFAULTS: LetterboxParams = {
   doorW: 56, doorH: 140, porchPost: 8, porchGap: 14, porchH: 178, porchBeam: 14,
   gableBand: 10, barge: 10, battenPitch: 36, battenW: 6, bayDepth: 1.5,
   roofRib: 16, ribDepth: 1,
+  roofStyle: 'corrugated', roofT: 18, corrTool: 'E010', corrPitch: 12, corrDepth: 2.5, corrStep: 1,
   chimney: true, chimneyW: 40, chimneyUp: 45, chimneyX: 110,
   plaqueW: 54, plaqueH: 30,
   slotHeightTarget: 1050, margin: 15, onion: 0.5,
 };
 
-export const TOOLS: Record<string, { d: number; cut: number; what: string }> = {
+export const TOOLS: Record<string, { d: number; cut: number; what: string; ball?: boolean }> = {
+  E010: { d: 6, cut: 30, what: '6mm ball', ball: true }, E026: { d: 3, cut: 21, what: '3mm ball', ball: true },
   E019: { d: 16, cut: 95, what: '16mm' }, E016: { d: 8, cut: 38, what: '8mm' }, E017: { d: 3, cut: 15, what: '3mm' },
   E025: { d: 10, cut: 50, what: '10mm drill' }, E022: { d: 3, cut: 40, what: '3mm drill' },
 };
@@ -112,6 +120,14 @@ export function derive(p: LetterboxParams): Derived {
   if (p.slotW < 240) warnings.push('NZ Post: slot must take A4 magazines unfolded (keep >= 240 wide)');
   if (p.winSill + p.winH + p.winFrame + 14 > slotY0 - p.frieze + p.exposure) warnings.push('window hood runs into the slot frieze');
   if (p.lap + 0.5 > p.T / 3) warnings.push('lap too deep for the sheet');
+  if (p.roofStyle === 'corrugated') {
+    const r = TOOLS[p.corrTool].d / 2, Rt = (p.corrPitch ** 2) / (2 * Math.PI ** 2 * p.corrDepth);
+    const c = corrugation(p);
+    if (p.corrDepth - c.trough > 0.05) warnings.push(`${p.corrTool} ball (R${r}) is bigger than the trough curve (R${Rt.toFixed(1)}): troughs come out ${(p.corrDepth - c.trough).toFixed(2)} shallow`);
+    if (p.corrDepth > 3) warnings.push('corrugation deeper than 3: heavy for a small ball nose (E026 broke at 16 deep)');
+    if (p.corrDepth + 6 > p.roofT) warnings.push('roof too thin for the corrugation');
+    if (p.corrStep > r / 2) warnings.push('corrugation stepover over half the ball radius: visible scallops');
+  }
   for (const [d, t] of [[p.T + 0.2, 'E019']] as const) if (d > TOOLS[t].cut) warnings.push(`${t} cut length ${TOOLS[t].cut} < ${d}`);
   // slot height off the ground: box sits on a post-top plate of thickness T
   const postTop = p.slotHeightTarget - (slotY0 + slotY1) / 2 - p.T;
@@ -266,13 +282,20 @@ export function buildParts(p: LetterboxParams = DEFAULTS): { parts: Part[]; d: D
 
   // ---------- ROOF (2 identical) ----------
   {
-    const Lw = d.roofWidth, Ls = r2(d.roofSlope), o = rect(0, 0, Lw, Ls), f: Feature[] = [];
-    const n = Math.floor(Lw / p.roofRib);
-    const x0 = (Lw - (n - 1) * p.roofRib) / 2;
-    for (let i = 0; i < n; i++) { const x = r2(x0 + i * p.roofRib); f.push({ kind: 'groove', tool: 'E017', depth: p.ribDepth, a: [x, 0], b: [x, Ls], note: 'longrun rib' }); }
-    f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: o, note: 'cut out' });
-    parts.push({ id: 'roof', name: 'Roof panel', qty: 2, thick: T, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
-      notes: ['x along the ridge, y up the slope (eave at y=0). Ribs run out at both ends like the real iron.', 'Ridge: the two panels meet at the inside face; cap the V with a bent zinc/alu flashing bedded in sealant.'] });
+    const Lw = d.roofWidth, Ls = r2(d.roofSlope), o = rect(0, 0, Lw, Ls), f: Feature[] = [], rT = p.roofT;
+    if (p.roofStyle === 'corrugated') {
+      const c = corrugation(p), R = TOOLS[p.corrTool].d / 2;
+      // passes run down the slope (like the iron), off both ends into the blank margin
+      const ya = -R - 1, yb = Ls + R + 1;
+      for (const [x, dep] of c.passes(Lw)) f.push({ kind: 'pass', tool: p.corrTool, depth: dep, a: [x, r2(ya)], b: [x, r2(yb)], note: 'corrugation' });
+    } else {
+      const n = Math.floor(Lw / p.roofRib);
+      const x0 = (Lw - (n - 1) * p.roofRib) / 2;
+      for (let i = 0; i < n; i++) { const x = r2(x0 + i * p.roofRib); f.push({ kind: 'groove', tool: 'E017', depth: p.ribDepth, a: [x, 0], b: [x, Ls], note: 'longrun rib' }); }
+    }
+    f.push({ kind: 'profile', tool: 'E019', depth: r2(rT + 0.2), poly: o, note: 'cut out' });
+    parts.push({ id: 'roof', name: 'Roof panel', qty: 2, thick: rT, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
+      notes: ['x along the ridge, y up the slope (eave at y=0). Corrugations run down the slope and out at both ends like the real iron.', 'Ridge: the two panels meet at the inside face; cap the V with a bent zinc/alu flashing bedded in sealant.'] });
   }
 
   // ---------- SMALLS (one blank, onion skin) ----------
@@ -322,6 +345,32 @@ export function buildParts(p: LetterboxParams = DEFAULTS): { parts: Part[]; d: D
       notes: ['On top of a 100x100 post, top at ' + r2(d.postTop) + ' above ground, puts the slot centre at ' + p.slotHeightTarget + '.'] });
   }
   return { parts, d };
+}
+
+/**
+ * Corrugated iron: a sine of wavelength corrPitch, crest to trough corrDepth, cut with a ball nose
+ * rastered down the slope. Each pass's tip depth is the deepest the ball can go without cutting
+ * into the sine anywhere under it (no gouging), so a ball bigger than the trough curve leaves
+ * shallower troughs rather than wrong crests. Crest centred on the panel middle.
+ */
+export function corrugation(p: LetterboxParams) {
+  const r = TOOLS[p.corrTool].d / 2, A = p.corrDepth / 2, L = p.corrPitch;
+  const surf = (x: number) => -A * (1 - Math.cos((2 * Math.PI * x) / L));      // 0 at crests, -depth in troughs
+  const tipAt = (xc: number) => { let zc = -Infinity; for (let k = -40; k <= 40; k++) { const dx = (r * k) / 40; zc = Math.max(zc, surf(xc + dx) + Math.sqrt(Math.max(0, r * r - dx * dx))); } return zc - r; };
+  const trough = -tipAt(L / 2);
+  return {
+    trough,
+    passes(width: number): [number, number][] {
+      const out: [number, number][] = [], mid = width / 2;
+      const n0 = Math.ceil((mid + r + 1) / p.corrStep);
+      for (let k = -n0; k <= n0; k++) {
+        const x = mid + k * p.corrStep; if (x < -r - 1 || x > width + r + 1) continue;
+        const dep = -tipAt(x - mid);
+        if (dep > 0.03) out.push([r2(x), Math.round(dep * 1000) / 1000]);
+      }
+      return out;
+    },
+  };
 }
 
 function circlePoly(cx: number, cy: number, r: number, n: number): Pt[] {
@@ -397,8 +446,11 @@ export function depthMap(q: Part, step = 1): { nx: number; ny: number; step: num
     if (f.kind === 'pocket' || f.kind === 'through') {
       const b = box(f.poly, 0); for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) if (inPoly(at(i, j), f.poly, 0)) set(j * nx + i, f.kind === 'through' ? T : f.depth);
     } else if (f.kind === 'pass' || f.kind === 'groove') {
-      const R = TOOLS[f.tool].d / 2, b = box([f.a, f.b], R);
-      for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) if (segDist(at(i, j), f.a, f.b) <= R) set(j * nx + i, f.depth);
+      const R = TOOLS[f.tool].d / 2, ball = TOOLS[f.tool].ball, b = box([f.a, f.b], R);
+      for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) {
+        const u = segDist(at(i, j), f.a, f.b); if (u > R) continue;
+        const dd = ball ? f.depth - (R - Math.sqrt(R * R - u * u)) : f.depth; if (dd > 0) set(j * nx + i, dd);
+      }
     } else if (f.kind === 'hole') {
       const b = box([f.c], f.r); for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) { const p = at(i, j); if (Math.hypot(p[0] - f.c[0], p[1] - f.c[1]) <= f.r) set(j * nx + i, f.depth); }
     }
@@ -423,7 +475,7 @@ function segDist(p: Pt, a: Pt, b: Pt): number {
 
 /** Program sheet SVG: outline, toolpaths coloured by tool, op table. */
 export function programSvg(q: Part, title: string): string {
-  const col: Record<string, string> = { E019: '#d1495b', E016: '#00798c', E017: '#edae49', E025: '#30638e', E022: '#6a4c93' };
+  const col: Record<string, string> = { E010: '#8f2d56', E026: '#8f2d56', E019: '#d1495b', E016: '#00798c', E017: '#edae49', E025: '#30638e', E022: '#6a4c93' };
   const [w, h] = q.size, pad = 30, sc = Math.min(700 / w, 520 / h), W = w * sc + 2 * pad, tableH = 26 + 18 * opsSummary(q).length;
   const H = h * sc + 2 * pad + tableH + 40;
   const X = (x: number) => pad + x * sc, Y = (y: number) => pad + 30 + (h - y) * sc;

@@ -17,7 +17,7 @@ label{display:block;margin:6px 0 0}label span{float:right;font-variant-numeric:t
 body.shot #side{display:none}
 @media (max-width:700px){#app{flex-direction:column}#side{width:auto;height:38%;border-left:0;border-top:1px solid #d5d9dd}}
 </style></head><body><div id="app"><div id="view"></div><div id="side"><h1>Weatherboard letterbox</h1>
-<div class="views"><button data-view="quarter">3/4</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="rear">Rear</button><button data-view="top">Top</button><button data-view="post">On post</button></div>
+<div class="views"><button data-view="quarter">3/4</button><button data-view="front">Front</button><button data-view="side">Side</button><button data-view="rear">Rear</button><button data-view="top">Top</button><button data-view="post">On post</button><button data-view="roof">Roof close-up</button></div>
 <div id="info"></div><div id="panel"></div><p style="font-size:11px;color:#6a737b">Drawn from the cutter paths (8mm passes, pockets, grooves). Untested until a test piece is cut.</p></div></div>
 <script>if(location.hash.includes('shot'))document.body.classList.add('shot');var v=/view=(\\w+)/.exec(location.hash);if(v)window.LB_VIEW=v[1];</script>
 <script>${js}</script></body></html>`;
@@ -28,7 +28,7 @@ if (ri > 0) {
   const dir = process.argv[ri + 1]; mkdirSync(dir, { recursive: true });
   const { chromium } = await import('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  for (const v of ['quarter', 'front', 'side', 'rear', 'top', 'post']) {
+  for (const v of ['quarter', 'front', 'side', 'rear', 'top', 'post', 'roof']) {
     const pg = await b.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 2 });
     pg.on('pageerror', (e) => console.error('page error', e.message));
     await pg.goto('file://' + path.resolve(out) + '#shot,view=' + v);

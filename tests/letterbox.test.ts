@@ -19,3 +19,17 @@ describe('letterbox', () => {
     expect(depthMap(parts[0], 4).z.some(Number.isNaN)).toBe(true);
   });
 });
+
+describe('corrugated roof', () => {
+  it('E010 reaches the trough at the default 12 pitch x 2.5 deep and never cuts past it', () => {
+    const { parts, d } = buildParts(DEFAULTS);
+    expect(d.warnings).toEqual([]);
+    const passes = parts.find((p) => p.id === 'roof')!.features.filter((f) => f.kind === 'pass');
+    expect(passes.length).toBeGreaterThan(300);
+    expect(Math.max(...passes.map((f) => f.depth))).toBeCloseTo(2.5, 2);
+    expect(passes.every((f) => f.tool === 'E010')).toBe(true);
+  });
+  it('warns when the ball is too big for the trough', () => {
+    expect(buildParts({ ...DEFAULTS, corrPitch: 8, corrDepth: 2.5 }).d.warnings.join()).toMatch(/shallow/);
+  });
+});

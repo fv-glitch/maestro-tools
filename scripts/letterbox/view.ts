@@ -30,7 +30,7 @@ let group = new THREE.Group(); scene.add(group);
 function placeFor(id: string, p: LetterboxParams, d: ReturnType<typeof buildParts>['d'], q: Part, k = 0): Place[] {
   const { W, T, D, Hw } = p; const t = (p.pitch * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
   const apex: V3 = [W / 2, d.apexY, 0];
-  const roofO = (u: V3, n: V3, z: number): V3 => [apex[0] - d.roofSlope * u[0] + T * n[0], apex[1] - d.roofSlope * u[1] + T * n[1], z];
+  const rT = p.roofT; const roofO = (u: V3, n: V3, z: number): V3 => [apex[0] - d.roofSlope * u[0] + rT * n[0], apex[1] - d.roofSlope * u[1] + rT * n[1], z];
   const cx = W / 2;
   switch (id) {
     case 'front': return [{ O: [W, 0, 0], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
@@ -43,7 +43,7 @@ function placeFor(id: string, p: LetterboxParams, d: ReturnType<typeof buildPart
       return [{ O: roofO(uL, nL, -p.gableOH), U: [0, 0, 1], V: uL, N: nL }, { O: roofO(uR, nR, D + p.gableOH), U: [0, 0, -1], V: uR, N: nR }]; }
     case 'porch': return [{ O: [cx + q.size[0] / 2, p.base, -T], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
     case 'chimney': { // on the slope that is on the RIGHT seen from the street (world -X side)
-      const X = cx - p.chimneyX - p.chimneyW; const y = d.apexY + T / c - (cx - X) * Math.tan(t) - 3; const z = D * 0.55;
+      const X = cx - p.chimneyX - p.chimneyW; const y = d.apexY + p.roofT / c - (cx - X) * Math.tan(t) - 3; const z = D * 0.55;
       return [0, 1].map((i) => ({ O: [X, y, z + i * T] as V3, U: [1, 0, 0] as V3, V: [0, 1, 0] as V3, N: [0, 0, 1] as V3 })); }
   }
   return [];
@@ -115,7 +115,7 @@ function build(p: LetterboxParams) {
   scene.remove(group); group = new THREE.Group();
   const { parts, d } = buildParts(p);
   const step = (window as any).LB_STEP ?? 1;
-  for (const q of parts) for (const pl of placeFor(q.id, p, d, q)) group.add(partMesh(q, p, pl, q.id === 'roof' ? 1 : step));
+  for (const q of parts) for (const pl of placeFor(q.id, p, d, q)) group.add(partMesh(q, p, pl, q.id === 'roof' ? Math.min(step, 0.5) : step));
   const { W, T, D, Hw } = p, cx = W / 2;
   // applied trim (saw parts): hoods, sills, porch canopy, top rail, ridge flashing
   for (const sx of [-1, 1]) {
@@ -132,9 +132,9 @@ function build(p: LetterboxParams) {
   for (const [x0, x1] of [[-ft, 0], [W, W + ft]]) group.add(box(x0, p.base, 0, x1, Hw, fw - ft, COL.trim));
   // ridge flashing
   const t = (p.pitch * Math.PI) / 180; const fl = new THREE.Mesh(new THREE.BoxGeometry(30, 3, D + 2 * p.gableOH + 4), new THREE.MeshStandardMaterial({ color: COL.flash, metalness: 0.4, roughness: 0.5 }));
-  for (const sx of [-1, 1]) { const m2 = fl.clone(); m2.rotation.z = -sx * t; m2.position.set(cx + sx * 13 * Math.cos(t), d.apexY + T / Math.cos(t) - 13 * Math.sin(t) + 1.5, D / 2); group.add(m2); }
+  for (const sx of [-1, 1]) { const m2 = fl.clone(); m2.rotation.z = -sx * t; m2.position.set(cx + sx * 13 * Math.cos(t), d.apexY + p.roofT / Math.cos(t) - 13 * Math.sin(t) + 1.5, D / 2); group.add(m2); }
   // chimney pots
-  if (p.chimney) { const X = cx - p.chimneyX - p.chimneyW / 2, y = d.apexY + T / Math.cos(t) - (p.chimneyX + p.chimneyW) * Math.tan(t) + p.chimneyW * Math.tan(t) + p.chimneyUp - 3;
+  if (p.chimney) { const X = cx - p.chimneyX - p.chimneyW / 2, y = d.apexY + p.roofT / Math.cos(t) - (p.chimneyX + p.chimneyW) * Math.tan(t) + p.chimneyW * Math.tan(t) + p.chimneyUp - 3;
     for (const dz of [0, 18]) { const pot = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 14, 16), new THREE.MeshStandardMaterial({ color: 0x777777 })); pot.position.set(X, y + 7, D * 0.55 + dz); pot.castShadow = true; group.add(pot); } }
   // post + plate
   const post = d.postTop;
@@ -151,6 +151,9 @@ function setView(v: string, p: LetterboxParams, post: number) {
   const r = Math.max(p.W, p.D) * 3.1;
   const dir: Record<string, V3> = { quarter: [-0.55, 0.32, -0.8], front: [0, 0.08, -1], rear: [0.6, 0.35, 0.75], top: [-0.3, 1.1, -0.6], side: [-1, 0.12, -0.05], post: [-0.5, 0.05, -0.85] };
   const dv = new THREE.Vector3(...(dir[v] ?? dir.quarter)).normalize();
+  if (v === 'roof') { // close-up of the corrugated iron at the front eave corner
+    const e = new THREE.Vector3(-p.eaveOH * 0.3, post + p.Hw + 20, -p.gableOH + 40); controls.target.copy(e);
+    camera.position.set(e.x - 260, e.y + 170, e.z - 230); controls.update(); return; }
   if (v === 'post') { c.y = post * 0.55; camera.position.copy(c.clone().addScaledVector(dv, r * 2.4)); }
   else camera.position.copy(c.clone().addScaledVector(dv, r));
   controls.target.copy(c); controls.update();
@@ -165,7 +168,8 @@ const SLIDERS: [keyof LetterboxParams, string, number, number, number][] = [
   ['W', 'Width', 300, 600, 5], ['Hw', 'Wall height', 220, 450, 5], ['D', 'Depth', 250, 450, 5], ['pitch', 'Roof pitch', 12, 45, 1],
   ['exposure', 'Board exposure', 10, 30, 1], ['lap', 'Board lap depth', 1, 4, 0.5], ['winX', 'Window offset', 80, 220, 1], ['winW', 'Window width', 36, 90, 1],
   ['winH', 'Window height', 60, 180, 1], ['winSill', 'Sill height', 40, 120, 1], ['slotW', 'Slot width', 240, 340, 5], ['slotH', 'Slot height', 30, 60, 1],
-  ['doorW', 'Door width', 40, 80, 1], ['doorH', 'Door height', 100, 180, 1], ['eaveOH', 'Eave overhang', 0, 80, 1], ['T', 'Sheet thickness', 12, 25, 1],
+  ['doorW', 'Door width', 40, 80, 1], ['doorH', 'Door height', 100, 180, 1], ['eaveOH', 'Eave overhang', 0, 80, 1], ['T', 'Sheet thickness', 12, 25, 1], ['roofT', 'Roof thickness', 9, 25, 1],
+  ['corrPitch', 'Corrugation pitch', 6, 24, 0.5], ['corrDepth', 'Corrugation depth', 0.5, 3, 0.1],
 ];
 const panel = document.getElementById('panel');
 let timer = 0;
