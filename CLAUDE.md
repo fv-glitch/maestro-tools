@@ -101,7 +101,7 @@ Fix pending the owner's go-ahead.
 
 ## Letterbox (src/ops/letterbox.ts) - design + DXF only
 
-- Parametric weatherboard letterbox modelled on a gable-fronted bungalow. `letterbox <outDir> [--key value]` writes cut list,
+- Parametric weatherboard letterbox (30 Cambridge St, styled on Shane's reference photos: recessed gothic-arch porch, MAIL plate slot in the gable, boarded rear door). `letterbox <outDir> [--key value]` writes cut list,
   one DXF per CNC part (layers KIND_TOOL_Z-depth) and program sheets; scripts/letterbox/build.mjs bundles the 3D viewer.
 - One face machined per panel (outside), joints glue + screws into cleats: no flip programs. Board passes (E016) run off the part
   edge into the blank margin; applied corner facings cover the ends. No .pgmx yet: build from proven steps on the Maestro PC.

@@ -10,7 +10,7 @@ import { DEFAULTS, buildParts, depthMap, opsSummary, TOOLS, type LetterboxParams
 type V3 = [number, number, number];
 interface Place { O: V3; U: V3; V: V3; N: V3 }
 
-const COL = { wall: 0xecebe6, skirt: 0x55595e, glass: 0x2a333d, curtain: 0xcfd3d6, door: 0x9da5a9, roof: 0x8e959b, trim: 0xf7f7f4, post: 0x3b3f45, flash: 0xb8bdc2, brick: 0x6e5a50 };
+const COL = { deck: 0x8c9399, brass: 0xc09a3c, wall: 0xdfe0de, skirt: 0x55595e, glass: 0x2a333d, curtain: 0xcfd3d6, door: 0x9da5a9, roof: 0x8e959b, trim: 0xf7f7f4, post: 0x3b3f45, flash: 0xb8bdc2, brick: 0x6e5a50 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(window.devicePixelRatio);
@@ -27,42 +27,49 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.Mes
 ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 let group = new THREE.Group(); scene.add(group);
 
-function placeFor(id: string, p: LetterboxParams, d: ReturnType<typeof buildParts>['d'], q: Part, k = 0): Place[] {
-  const { W, T, D, Hw } = p; const t = (p.pitch * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
+function placeFor(id: string, p: LetterboxParams, d: ReturnType<typeof buildParts>['d'], q: Part): Place[] {
+  const { W, T, D } = p; const t = (p.pitch * Math.PI) / 180, c = Math.cos(t), s = Math.sin(t);
   const apex: V3 = [W / 2, d.apexY, 0];
   const rT = p.roofT; const roofO = (u: V3, n: V3, z: number): V3 => [apex[0] - d.roofSlope * u[0] + rT * n[0], apex[1] - d.roofSlope * u[1] + rT * n[1], z];
-  const cx = W / 2;
+  const cx = W / 2, P = d.porch;
   switch (id) {
     case 'front': return [{ O: [W, 0, 0], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
+    case 'back': return [{ O: [0, 0, D], U: [1, 0, 0], V: [0, 1, 0], N: [0, 0, 1] }];
+    case 'back-door': return [{ O: [d.bd.x0 + p.bdGap, d.bd.y0 + p.bdGap, D], U: [1, 0, 0], V: [0, 1, 0], N: [0, 0, 1] }];
     case 'side-left': return [{ O: [0, 0, T], U: [0, 0, 1], V: [0, 1, 0], N: [-1, 0, 0] }];
     case 'side-right': return [{ O: [W, 0, D - T], U: [0, 0, -1], V: [0, 1, 0], N: [1, 0, 0] }];
-    case 'back-door': return [{ O: [0, 0, D], U: [1, 0, 0], V: [0, 1, 0], N: [0, 0, 1] }];
-    case 'back-gable': return [{ O: [0, Hw, D - T], U: [1, 0, 0], V: [0, 1, 0], N: [0, 0, 1] }];
     case 'floor': return [{ O: [T, T, D - T], U: [1, 0, 0], V: [0, 0, -1], N: [0, 1, 0] }];
+    case 'porch-back': return [{ O: [cx + P.backW / 2, T, p.porchDepth], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
+    case 'porch-side': return [{ O: [P.x0, T, T], U: [0, 0, 1], V: [0, 1, 0], N: [1, 0, 0] }, { O: [P.x1, T, p.porchDepth], U: [0, 0, -1], V: [0, 1, 0], N: [-1, 0, 0] }];
+    case 'porch-floor': return [{ O: [cx - (P.FW + 10) / 2, 2 * T, -p.floorProj], U: [1, 0, 0], V: [0, 0, 1], N: [0, 1, 0] }];
+    case 'arch-frame': return [{ O: [cx + P.FW / 2, P.y0, -p.thinT], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
+    case 'porch-hood': { const a = (p.hoodPitch * Math.PI) / 180, top = P.y0 + P.frameH, hw = P.FW + 16;
+      const N: V3 = [0, Math.cos(a), -Math.sin(a)], yu = top + 2;
+      return [{ O: [cx - hw / 2 + T * N[0], yu + T * N[1], -p.hoodD + T * N[2]], U: [1, 0, 0], V: [0, Math.sin(a), Math.cos(a)], N }]; }
+    case 'bracket': { const ay = p.winSill + p.winH + p.winFrame + 2, bh = q.size[1], out: Place[] = [];
+      for (const sx of [-1, 1]) for (const ex of [-1, 1]) { const X = cx + sx * p.winX + ex * (p.winW / 2 + p.winFrame - 4);
+        out.push({ O: [X + p.thinT / 2, ay - bh, 0], U: [0, 0, -1], V: [0, 1, 0], N: [1, 0, 0] }); }
+      return out; }
     case 'roof': { const uL: V3 = [c, s, 0], nL: V3 = [-s, c, 0], uR: V3 = [-c, s, 0], nR: V3 = [s, c, 0];
       return [{ O: roofO(uL, nL, -p.gableOH), U: [0, 0, 1], V: uL, N: nL }, { O: roofO(uR, nR, D + p.gableOH), U: [0, 0, -1], V: uR, N: nR }]; }
-    case 'porch': return [{ O: [cx + q.size[0] / 2, p.base, -T], U: [-1, 0, 0], V: [0, 1, 0], N: [0, 0, -1] }];
-    case 'chimney': { // on the slope that is on the RIGHT seen from the street (world -X side)
+    case 'chimney': {
       const X = cx - p.chimneyX - p.chimneyW; const y = d.apexY + p.roofT / c - (cx - X) * Math.tan(t) - 3; const z = D * 0.55;
       return [0, 1].map((i) => ({ O: [X, y, z + i * T] as V3, U: [1, 0, 0] as V3, V: [0, 1, 0] as V3, N: [0, 0, 1] as V3 })); }
   }
   return [];
 }
 
-function paint(q: Part, p: LetterboxParams, x: number, y: number, z: number): number {
-  if (q.id === 'roof') return COL.roof;
-  if (q.id === 'chimney') return COL.brick;
-  if (q.id === 'porch') return COL.trim;
-  if (q.id === 'front' || q.id.startsWith('side') || q.id === 'back-door') {
-    if (y < p.base) return COL.skirt;
-    if (q.id === 'front') {
-      for (const f of q.features) if (f.kind === 'pocket' && f.note.startsWith('window') && inBox(f.poly, x, y)) {
-        const b = bounds(f.poly); const u = (x - b[0]) / (b[2] - b[0]);
-        return u < 0.22 || u > 0.78 ? COL.curtain : COL.glass;   // lace curtains each side
-      }
-      for (const f of q.features) if (f.kind === 'pocket' && f.note === 'door glass' && inBox(f.poly, x, y)) return COL.glass;
-      for (const f of q.features) if (f.kind === 'pocket' && f.note.startsWith('door recess') && inBox(f.poly, x, y)) return COL.door;
-    }
+const OWN: Record<string, number> = { roof: COL.roof, 'porch-hood': COL.roof, chimney: COL.brick, 'arch-frame': COL.trim, bracket: COL.trim, 'porch-floor': COL.deck };
+function paint(q: Part, p: LetterboxParams, x: number, y: number): number {
+  if (OWN[q.id] !== undefined) return OWN[q.id];
+  if (['front', 'back', 'side-left', 'side-right'].includes(q.id) && y < p.base) return COL.skirt;
+  if (q.id === 'front') for (const f of q.features) if (f.kind === 'pocket' && f.note.startsWith('window') && inBox(f.poly, x, y)) {
+    const b = bounds(f.poly); const u = (x - b[0]) / (b[2] - b[0]);
+    return u < 0.2 || u > 0.8 ? COL.curtain : COL.glass;   // lace curtains each side
+  }
+  if (q.id === 'porch-back') {
+    for (const f of q.features) if (f.kind === 'pocket' && f.note === 'door glass' && inBox(f.poly, x, y)) return COL.glass;
+    for (const f of q.features) if (f.kind === 'pocket' && f.note === 'door recess' && inBox(f.poly, x, y)) return COL.door;
   }
   return COL.wall;
 }
@@ -79,7 +86,7 @@ function partMesh(q: Part, p: LetterboxParams, pl: Place, step: number): THREE.O
   for (let j = 0; j < dm.ny; j++) for (let i = 0; i < dm.nx; i++) {
     const k = j * dm.nx + i, z = dm.z[k]; if (Number.isNaN(z)) continue;
     const x = dm.x0 + i * step, y = dm.y0 + j * step; vi[k] = pos.length / 3; pos.push(x, y, -z);
-    cc.setHex(paint(q, p, x, y, z)); const shade = 1 - Math.min(0.25, z * 0.03); col.push(cc.r * shade, cc.g * shade, cc.b * shade);
+    cc.setHex(paint(q, p, x, y)); const shade = 1 - Math.min(0.25, z * 0.03); col.push(cc.r * shade, cc.g * shade, cc.b * shade);
   }
   for (let j = 0; j < dm.ny - 1; j++) for (let i = 0; i < dm.nx - 1; i++) {
     const a = vi[j * dm.nx + i], b = vi[j * dm.nx + i + 1], c = vi[(j + 1) * dm.nx + i + 1], d = vi[(j + 1) * dm.nx + i];
@@ -97,10 +104,10 @@ function partMesh(q: Part, p: LetterboxParams, pl: Place, step: number): THREE.O
     if (f.kind === 'hole' && f.depth >= q.thick - 0.6) { const h = new THREE.Path(); h.absarc(f.c[0], f.c[1], f.r, 0, Math.PI * 2, true); shape.holes.push(h); }
   }
   const ex = new THREE.ExtrudeGeometry(shape, { depth: q.thick, bevelEnabled: false, curveSegments: 24 }); ex.translate(0, 0, -q.thick);
-  const edgeCol = q.id === 'roof' ? COL.roof : q.id === 'chimney' ? COL.brick : q.id === 'porch' ? COL.trim : COL.wall;
+  const edgeCol = OWN[q.id] ?? COL.wall;
   const exMesh = new THREE.Mesh(ex, [new THREE.MeshStandardMaterial({ visible: false }), new THREE.MeshStandardMaterial({ color: edgeCol, roughness: 0.9 })]);
   exMesh.castShadow = exMesh.receiveShadow = true; g.add(exMesh);
-  const bot = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: ['roof', 'porch', 'chimney'].includes(q.id) ? edgeCol : 0x2e3134, side: THREE.DoubleSide }));
+  const bot = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: OWN[q.id] !== undefined ? edgeCol : 0x2e3134, side: THREE.DoubleSide }));
   bot.position.z = -q.thick + 0.02; g.add(bot);
   g.applyMatrix4(m);
   return g;
@@ -116,20 +123,40 @@ function build(p: LetterboxParams) {
   const { parts, d } = buildParts(p);
   const step = (window as any).LB_STEP ?? 1;
   for (const q of parts) for (const pl of placeFor(q.id, p, d, q)) group.add(partMesh(q, p, pl, q.id === 'roof' ? Math.min(step, 0.5) : step));
-  const { W, T, D, Hw } = p, cx = W / 2;
-  // applied trim (saw parts): hoods, sills, porch canopy, top rail, ridge flashing
+  const { W, T, D, Hw } = p, cx = W / 2, P = d.porch;
+  const brass = new THREE.MeshStandardMaterial({ color: COL.brass, metalness: 0.75, roughness: 0.35 });
+  // window awnings (6 ply, sloped) - brackets are CNC parts placed above
+  const aa = (p.awnPitch * Math.PI) / 180, aw = p.winW + 2 * p.winFrame + 12, ay = p.winSill + p.winH + p.winFrame + 2;
   for (const sx of [-1, 1]) {
-    const wx = cx + sx * p.winX, hw = p.winW + 2 * p.winFrame + 10, top = p.winSill + p.winH + p.winFrame;
-    group.add(box(W - (wx + hw / 2), top, -T, W - (wx - hw / 2), top + 8, 0, COL.trim));
-    const sw = p.winW + 2 * p.winFrame + 8, sy = p.winSill - p.winFrame;
-    group.add(box(W - (wx + sw / 2), sy - 5, -9, W - (wx - sw / 2), sy, 0, COL.trim));
+    const m = box(-aw / 2, -3, -p.awnD / Math.cos(aa) / 2, aw / 2, 3, p.awnD / Math.cos(aa) / 2, COL.trim);
+    m.rotation.x = -aa; m.position.set(cx + sx * p.winX, ay + 3 + (p.awnD / 2) * Math.tan(aa) - p.awnD * Math.tan(aa), -p.awnD / 2); group.add(m);
+    // projecting window frame and sill
+    const wx = cx + sx * p.winX, fx = p.winW / 2 + p.winFrame;
+    group.add(box(wx - fx - 3, p.winSill - p.winFrame - 6, -10, wx + fx + 3, p.winSill - p.winFrame, 0, COL.trim));
   }
-  const pw = p.doorW + 2 * (p.porchGap + p.porchPost) + 16;
-  group.add(box(cx - pw / 2, p.porchH, -2 * T, cx + pw / 2, p.porchH + 10, 0, COL.roof));
-  group.add(box(T, Hw - 40, D - 2 * T, W - T, Hw, D - T, COL.wall));
+  // porch ceiling
+  group.add(box(P.x0, P.y1, T, P.x1, P.y1 + T, p.porchDepth, COL.trim));
+  // brass MAIL plate over the slot
+  { const cv = document.createElement('canvas'); cv.width = 512; cv.height = Math.round(512 * p.plateH / p.plateW);
+    const g = cv.getContext('2d')!; const gr = g.createLinearGradient(0, 0, 0, cv.height); gr.addColorStop(0, '#d9b45a'); gr.addColorStop(1, '#a9842e');
+    g.fillStyle = gr; g.fillRect(0, 0, cv.width, cv.height); g.strokeStyle = '#7c5f1d'; g.lineWidth = 6; g.strokeRect(14, 14, cv.width - 28, cv.height - 28);
+    g.fillStyle = '#5a4312'; g.font = `bold ${Math.round(cv.height * 0.42)}px Helvetica, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('MAIL', cv.width / 2, cv.height / 2 + 2);
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    const mats = Array(6).fill(brass); mats[5] = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.5, roughness: 0.4 });
+    const pl = new THREE.Mesh(new THREE.BoxGeometry(p.plateW, p.plateH, 3), mats);
+    pl.position.set(cx, (d.slotY0 + d.slotY1) / 2, -5.5); pl.castShadow = true; group.add(pl); }
+  // rear door: brass hinges (left) and barrel bolt (right)
+  for (const hy of [d.bd.y0 + 40, d.bd.y1 - 40]) { const h = new THREE.Mesh(new THREE.BoxGeometry(26, 32, 2), brass); h.position.set(d.bd.x0 + 2, hy, D + 1); group.add(h); }
+  { const by = (d.bd.y0 + d.bd.y1) / 2 + 20, bx = d.bd.x1;
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(44, 12, 3), brass); b1.position.set(bx - 26, by, D + 1.5); group.add(b1);
+    const b2 = new THREE.Mesh(new THREE.BoxGeometry(14, 12, 3), brass); b2.position.set(bx + 10, by, D + 1.5); group.add(b2);
+    const k = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 8, 10), brass); k.rotation.x = Math.PI / 2; k.position.set(bx - 22, by + 8, D + 5); group.add(k); }
+  // corner facings, all four corners, both faces
   const fw = p.facing, ft = p.facingT;
-  for (const [x0, x1] of [[-ft, fw - ft], [W - fw + ft, W + ft]]) group.add(box(x0, p.base, -ft, x1, Hw, 0, COL.trim));
-  for (const [x0, x1] of [[-ft, 0], [W, W + ft]]) group.add(box(x0, p.base, 0, x1, Hw, fw - ft, COL.trim));
+  for (const [x0, x1] of [[-ft, fw - ft], [W - fw + ft, W + ft]]) { group.add(box(x0, p.base, -ft, x1, Hw, 0, COL.trim)); group.add(box(x0, p.base, D, x1, Hw, D + ft, COL.trim)); }
+  for (const [x0, x1] of [[-ft, 0], [W, W + ft]]) { group.add(box(x0, p.base, 0, x1, Hw, fw - ft, COL.trim)); group.add(box(x0, p.base, D - fw + ft, x1, Hw, D, COL.trim)); }
+  // eave fascia band across front and back gables
+  for (const z of [-4, D]) group.add(box(0, Hw, z, W, Hw + p.gableBand, z + 4, COL.trim));
   // ridge flashing
   const t = (p.pitch * Math.PI) / 180; const fl = new THREE.Mesh(new THREE.BoxGeometry(30, 3, D + 2 * p.gableOH + 4), new THREE.MeshStandardMaterial({ color: COL.flash, metalness: 0.4, roughness: 0.5 }));
   for (const sx of [-1, 1]) { const m2 = fl.clone(); m2.rotation.z = -sx * t; m2.position.set(cx + sx * 13 * Math.cos(t), d.apexY + p.roofT / Math.cos(t) - 13 * Math.sin(t) + 1.5, D / 2); group.add(m2); }
@@ -165,10 +192,10 @@ window.addEventListener('resize', resize);
 // ---------- controls panel
 const params: LetterboxParams = { ...DEFAULTS, ...((window as any).LB_PARAMS ?? {}) };
 const SLIDERS: [keyof LetterboxParams, string, number, number, number][] = [
-  ['W', 'Width', 300, 600, 5], ['Hw', 'Wall height', 220, 450, 5], ['D', 'Depth', 250, 450, 5], ['pitch', 'Roof pitch', 12, 45, 1],
+  ['W', 'Width', 380, 600, 5], ['Hw', 'Wall height', 260, 450, 5], ['D', 'Depth', 300, 450, 5], ['pitch', 'Roof pitch', 25, 50, 1],
   ['exposure', 'Board exposure', 10, 30, 1], ['lap', 'Board lap depth', 1, 4, 0.5], ['winX', 'Window offset', 80, 220, 1], ['winW', 'Window width', 36, 90, 1],
   ['winH', 'Window height', 60, 180, 1], ['winSill', 'Sill height', 40, 120, 1], ['slotW', 'Slot width', 240, 340, 5], ['slotH', 'Slot height', 30, 60, 1],
-  ['doorW', 'Door width', 40, 80, 1], ['doorH', 'Door height', 100, 180, 1], ['eaveOH', 'Eave overhang', 0, 80, 1], ['T', 'Sheet thickness', 12, 25, 1], ['roofT', 'Roof thickness', 9, 25, 1],
+  ['doorW', 'Door width', 40, 70, 1], ['doorH', 'Door height', 90, 150, 1], ['eaveOH', 'Eave overhang', 0, 80, 1], ['porchW', 'Porch width', 150, 240, 2], ['porchDepth', 'Porch depth', 40, 120, 2], ['bdW', 'Rear door width', 200, 380, 5], ['bdH', 'Rear door height', 150, 270, 5], ['T', 'Sheet thickness', 12, 25, 1], ['roofT', 'Roof thickness', 9, 25, 1],
   ['corrPitch', 'Corrugation pitch', 6, 24, 0.5], ['corrDepth', 'Corrugation depth', 0.5, 3, 0.1],
 ];
 const panel = document.getElementById('panel');

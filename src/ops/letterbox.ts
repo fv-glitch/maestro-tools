@@ -1,6 +1,8 @@
 /**
- * Parametric weatherboard letterbox (a model of a 1920s gable-fronted bungalow: weatherboard walls,
- * board-and-batten gable, two hooded double-hung windows, porch door with pointed-arch fretwork).
+ * Parametric weatherboard letterbox: a model of a 1920s gable-fronted villa / bungalow (30 Cambridge St,
+ * styled on Shane's reference letterbox photos): weatherboard walls, board-and-batten gable with a brass
+ * MAIL plate over the slot, recessed porch behind three pointed (gothic) arches under a corrugated hood,
+ * two windows with awnings on brackets, a boarded rear door on brass hinges, corrugated iron roof.
  *
  * Pure geometry: one set of named parameters -> parts, cut list, per-part machining features
  * (outline, through cuts, pockets, cutter passes, grooves, holes), DXF per part and a depth map
@@ -9,12 +11,13 @@
  *
  * Part frame: x across the part, y up the part, outside face up (z = 0), cuts go to negative z.
  * All panels are machined on ONE face only (outside); joints are glue + stainless screws into
- * internal corner cleats, so no flip programs are needed.
+ * internal cleats, so no flip programs are needed. World frame (viewer): x across the front,
+ * y up from the floor underside, z from the front face (0) to the back face (D).
  *
  * Tools (def.tlgx in the project programs, SinkingLength = usable cut length):
- *   E019 16mm (95)  outlines, mail slot          E016 8mm (38)  pockets, weatherboard passes
- *   E017 3mm (15)   door and roof grooves         E025 10mm drill (50)  drains, chimney pots
- *   E022 3mm drill (40) door knob pilot
+ *   E019 16mm (95)  outlines, mail slot          E016 8mm (38)  pockets, openings, weatherboard passes
+ *   E017 3mm (15)   door panel grooves, thin-sheet profiles (sharp arch points)            E010 6mm ball (30)  corrugated roof + porch hood
+ *   E025 10mm drill (50)  drains                   E022 3mm drill (40) door knob pilot
  * Feed ranges are NOT in def.tlgx (Maestro's tool database holds them); programs must take feeds
  * from proven steps for the same tool.
  */
@@ -22,7 +25,8 @@
 export type Pt = [number, number];
 
 export interface LetterboxParams {
-  T: number;            // sheet thickness (all CNC parts)
+  T: number;            // main sheet thickness (walls, floor, roof unless roofT)
+  thinT: number;        // thin sheet for the arch frame and brackets
   W: number;            // body width (front panel width)
   D: number;            // body depth, front face to back face
   Hw: number;           // wall height, floor underside to eave line
@@ -30,18 +34,22 @@ export interface LetterboxParams {
   eaveOH: number;       // roof overhang past the side walls, horizontal
   gableOH: number;      // roof overhang past the front and back faces
   base: number;         // plain skirt band at the bottom of the walls
-  facing: number;       // applied corner facing width (strip glued over the board ends)
+  facing: number;       // applied corner facing width
   facingT: number;      // corner facing thickness
   exposure: number;     // weatherboard exposure (board height on the wall)
   lap: number;          // weatherboard lap depth (deepest cut, under the board above)
   boardStyle: 'bevel' | 'step';
   stepover: number;     // bevel pass spacing (E016)
-  slotW: number; slotH: number; slotTop: number;   // mail slot, slotTop = gap from slot top to eave line
-  frieze: number;       // plain band under the slot
+  slotW: number; slotH: number; slotUp: number;    // mail slot in the gable; slotUp = eave line to slot bottom
+  plateW: number; plateH: number;                  // brass mail plate (bought) centred on the slot
   winW: number; winH: number; winSill: number; winX: number;  // window pane area, sill height, centre offset from middle
   winFrame: number; meetingRail: number; paneDepth: number; glazing: 'recess' | 'through';
-  doorW: number; doorH: number;
-  porchPost: number; porchGap: number; porchH: number; porchBeam: number;
+  awnD: number; awnPitch: number;                  // window awning projection and slope
+  porchW: number; porchH: number; porchDepth: number; floorProj: number;  // porch opening, recess depth, floor projection
+  archPost: number; archOv: number; archBeam: number; archNarrow: number;  // gothic arch frame
+  hoodD: number; hoodPitch: number;                // porch hood projection and slope
+  doorW: number; doorH: number;                    // door on the porch back wall
+  bdW: number; bdH: number; bdY: number; bdGap: number;  // rear door opening, height of its bottom, clearance per side
   gableBand: number; barge: number; battenPitch: number; battenW: number; bayDepth: number;
   roofRib: number; ribDepth: number;
   roofStyle: 'corrugated' | 'ribs';  // corrugated = ball nose raster of a sine; ribs = E017 grooves
@@ -51,24 +59,27 @@ export interface LetterboxParams {
   corrDepth: number;    // crest to trough
   corrStep: number;     // ball nose stepover across the ribs
   chimney: boolean; chimneyW: number; chimneyUp: number; chimneyX: number;
-  plaqueW: number; plaqueH: number;
   slotHeightTarget: number;  // NZ Post: slot 900..1200 above ground
   margin: number;            // blank margin round each CNC part
-  onion: number;             // skin left on the smalls blank
+  onion: number;             // skin left on through cuts and small parts
 }
 
 export const DEFAULTS: LetterboxParams = {
-  T: 18, W: 420, D: 320, Hw: 300, pitch: 22, eaveOH: 35, gableOH: 25,
-  base: 20, facing: 20, facingT: 6, exposure: 16, lap: 2.5, boardStyle: 'bevel', stepover: 2,
-  slotW: 260, slotH: 40, slotTop: 10, frieze: 8,
-  winW: 56, winH: 120, winSill: 70, winX: 135, winFrame: 8, meetingRail: 6, paneDepth: 3, glazing: 'recess',
-  doorW: 56, doorH: 140, porchPost: 8, porchGap: 14, porchH: 178, porchBeam: 14,
-  gableBand: 10, barge: 10, battenPitch: 36, battenW: 6, bayDepth: 1.5,
+  T: 18, thinT: 9, W: 450, D: 360, Hw: 320, pitch: 40, eaveOH: 35, gableOH: 30,
+  base: 20, facing: 20, facingT: 6, exposure: 18, lap: 2.5, boardStyle: 'bevel', stepover: 2,
+  slotW: 240, slotH: 40, slotUp: 20, plateW: 256, plateH: 56,
+  winW: 48, winH: 100, winSill: 95, winX: 150, winFrame: 8, meetingRail: 6, paneDepth: 3, glazing: 'recess',
+  awnD: 28, awnPitch: 20,
+  porchW: 190, porchH: 170, porchDepth: 80, floorProj: 25,
+  archPost: 10, archOv: 8, archBeam: 6, archNarrow: 0.45,
+  hoodD: 45, hoodPitch: 15,
+  doorW: 56, doorH: 120,
+  bdW: 350, bdH: 240, bdY: 40, bdGap: 2,
+  gableBand: 12, barge: 10, battenPitch: 40, battenW: 8, bayDepth: 1.5,
   roofRib: 16, ribDepth: 1,
   roofStyle: 'corrugated', roofT: 18, corrTool: 'E010', corrPitch: 12, corrDepth: 2.5, corrStep: 1,
-  chimney: true, chimneyW: 40, chimneyUp: 45, chimneyX: 110,
-  plaqueW: 54, plaqueH: 30,
-  slotHeightTarget: 1050, margin: 15, onion: 0.5,
+  chimney: false, chimneyW: 40, chimneyUp: 45, chimneyX: 110,
+  slotHeightTarget: 1075, margin: 15, onion: 0.5,
 };
 
 export const TOOLS: Record<string, { d: number; cut: number; what: string; ball?: boolean }> = {
@@ -79,7 +90,7 @@ export const TOOLS: Record<string, { d: number; cut: number; what: string; ball?
 
 export type Feature =
   | { kind: 'profile'; tool: string; depth: number; poly: Pt[]; note: string }             // outside cut along the outline
-  | { kind: 'through'; tool: string; depth: number; poly: Pt[]; note: string }             // inside cut-out
+  | { kind: 'through'; tool: string; depth: number; poly: Pt[]; note: string }             // inside cut-out (may leave an onion skin)
   | { kind: 'pocket'; tool: string; depth: number; poly: Pt[]; note: string }
   | { kind: 'pass'; tool: string; depth: number; a: Pt; b: Pt; note: string }               // cutter centre line
   | { kind: 'groove'; tool: string; depth: number; a: Pt; b: Pt; note: string }
@@ -89,36 +100,48 @@ export interface Part {
   id: string; name: string; qty: number; thick: number;
   outline: Pt[];               // part outline, outside face view
   features: Feature[];         // in machining order
-  cnc: boolean; blank?: 'own' | 'smalls'; notes: string[];
+  cnc: boolean; blank?: 'own' | 'smalls' | 'thin'; notes: string[];
   size: [number, number];      // bounding box
 }
 
 const rad = (d: number) => (d * Math.PI) / 180;
-const rect = (x0: number, y0: number, x1: number, y1: number): Pt[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const rect = (x0: number, y0: number, x1: number, y1: number): Pt[] => [[r2(x0), r2(y0)], [r2(x1), r2(y0)], [r2(x1), r2(y1)], [r2(x0), r2(y1)]];
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 export interface Derived {
-  rise: number; apexY: number; slotY0: number; slotY1: number; boardTop: number; boards: number;
+  rise: number; apexY: number; slotY0: number; slotY1: number; boards: number;
   roofSlope: number; roofWidth: number; sideLen: number; inner: [number, number, number];
+  porch: { x0: number; x1: number; y0: number; y1: number; FW: number; frameH: number; backW: number };
+  bd: { x0: number; y0: number; x1: number; y1: number };
   postTop: number; warnings: string[];
 }
 
+/** Half-width of the gable at height y (from the floor underside), inside the barge margin. */
+const gableHalf = (p: LetterboxParams, y: number) => p.W / 2 - (y - p.Hw) / Math.tan(rad(p.pitch)) - p.barge / Math.sin(rad(p.pitch));
+
 export function derive(p: LetterboxParams): Derived {
   const rise = (p.W / 2) * Math.tan(rad(p.pitch));
-  const slotY1 = p.Hw - p.slotTop, slotY0 = slotY1 - p.slotH;
-  const boardTop = slotY0 - p.frieze;
-  const boards = Math.floor((boardTop - p.base) / p.exposure);
+  const slotY0 = p.Hw + p.slotUp, slotY1 = slotY0 + p.slotH;
+  const boards = Math.floor((p.Hw - p.base) / p.exposure);
   const roofSlope = (p.W / 2 + p.eaveOH) / Math.cos(rad(p.pitch));
   const inner: [number, number, number] = [p.W - 2 * p.T, p.D - 2 * p.T, p.Hw - p.T];
+  const cx = p.W / 2;
+  const porch = { x0: cx - p.porchW / 2, x1: cx + p.porchW / 2, y0: 2 * p.T, y1: 2 * p.T + p.porchH, FW: p.porchW + 2 * p.archOv, frameH: p.porchH + p.archOv, backW: p.porchW + 2 * p.T };
+  const bd = { x0: cx - p.bdW / 2, x1: cx + p.bdW / 2, y0: p.bdY, y1: p.bdY + p.bdH };
   const warnings: string[] = [];
-  const winOuter = p.winW / 2 + p.winFrame;
-  if (p.winX - winOuter < p.doorW / 2 + p.porchGap + p.porchPost + 6) warnings.push('windows overlap the porch: reduce winX or the porch');
-  if (p.winX + winOuter > p.W / 2 - p.facing - 6) warnings.push('windows run into the corner facings');
-  if (p.slotW > p.W - 2 * p.facing - 20) warnings.push('mail slot wider than the wall between the facings');
+  const winOuter = p.winW / 2 + p.winFrame, awnHalf = winOuter + 6;
+  if (p.winX - awnHalf < porch.FW / 2 + 4) warnings.push('window awnings run into the porch arch frame: reduce winX or the porch');
+  if (p.winX + awnHalf > p.W / 2 - p.facing + p.facingT - 4) warnings.push('windows run into the corner facings');
+  if (p.winSill + p.winH + p.winFrame + 30 > p.Hw) warnings.push('window awning runs past the eave line');
+  if (porch.y1 + p.archOv + p.hoodD * Math.tan(rad(p.hoodPitch)) + 20 > p.Hw) warnings.push('porch hood runs past the eave line');
+  if (gableHalf(p, slotY0 + p.slotH / 2 + p.plateH / 2) < p.plateW / 2) warnings.push(`mail plate ${p.plateW} x ${p.plateH} does not fit the gable at ${p.pitch} deg: smaller plate, lower slot or steeper roof`);
+  if (p.slotW < 230) warnings.push('NZ Post: slot must take A4 magazines and C4 envelopes unfolded (keep >= 230 wide)');
+  if (p.plateW < p.slotW + 12 || p.plateH < p.slotH + 12) warnings.push('mail plate smaller than the slot');
   if (inner[0] < 297 && inner[1] < 297) warnings.push('A4 cannot lie flat inside (needs 297 one way)');
-  if (Math.min(inner[0], inner[1]) < 210) warnings.push('inside smaller than A4 width (210)');
-  if (p.slotW < 240) warnings.push('NZ Post: slot must take A4 magazines unfolded (keep >= 240 wide)');
-  if (p.winSill + p.winH + p.winFrame + 14 > slotY0 - p.frieze + p.exposure) warnings.push('window hood runs into the slot frieze');
+  if (p.bdW > p.W - 2 * p.T - 2 * 18 - 10) warnings.push('rear door opening runs into the corner cleats');
+  if (p.bdY < 2 * p.T + 4) warnings.push('rear door bottom below the floor top: mail falls out');
+  if (p.bdY + p.bdH > p.Hw - 10) warnings.push('rear door runs into the eave band');
+  if (p.porchDepth + 2 * p.T > inner[1] / 2) warnings.push('porch recess takes more than half the inside depth');
   if (p.lap + 0.5 > p.T / 3) warnings.push('lap too deep for the sheet');
   if (p.roofStyle === 'corrugated') {
     const r = TOOLS[p.corrTool].d / 2, Rt = (p.corrPitch ** 2) / (2 * Math.PI ** 2 * p.corrDepth);
@@ -131,17 +154,15 @@ export function derive(p: LetterboxParams): Derived {
   for (const [d, t] of [[p.T + 0.2, 'E019']] as const) if (d > TOOLS[t].cut) warnings.push(`${t} cut length ${TOOLS[t].cut} < ${d}`);
   // slot height off the ground: box sits on a post-top plate of thickness T
   const postTop = p.slotHeightTarget - (slotY0 + slotY1) / 2 - p.T;
-  return { rise, apexY: p.Hw + rise, slotY0, slotY1, boardTop, boards, roofSlope, roofWidth: p.D + 2 * p.gableOH, sideLen: p.D - 2 * p.T, inner, postTop, warnings };
+  return { rise, apexY: p.Hw + rise, slotY0, slotY1, boards, roofSlope, roofWidth: p.D + 2 * p.gableOH, sideLen: p.D - 2 * p.T, inner, porch, bd, postTop, warnings };
 }
 
 /** Bevel weatherboard passes for one board band [yb, yt] between x0..x1 (region edges, not cutter centres). */
 function boardPasses(p: LetterboxParams, yb: number, yt: number, x0: number, x1: number, out: Feature[], note: string) {
   const R = TOOLS.E016.d / 2;
   const xa = x0 + R, xb = x1 - R; if (xb - xa < 1) return;
-  // top pass: full lap depth under the butt of the board above
-  const passes: [number, number][] = [[yt - R, p.lap]];
+  const passes: [number, number][] = [[yt - R, p.lap]];   // full lap depth under the butt of the board above
   if (p.boardStyle === 'bevel') {
-    // tread k covers [a, a+s]; cutter centred at a+R so its swath ends at the tread bottom
     for (let a = yt - 2 * R - p.stepover; a >= yb - 1e-6; a -= p.stepover) {
       const d = p.lap * ((a + p.stepover / 2 - yb) / (yt - 2 * R - yb));
       if (d > 0.15) passes.push([a + R, r2(d)]);
@@ -162,86 +183,106 @@ function runOff(p: LetterboxParams, a: number, b: number): [number, number] {
   return [a - R - 1, b + R + 1];
 }
 
-/** Weatherboards across a wall face: keep-out rectangles [x0,y0,x1,y1] stay flat. */
-function weatherboards(p: LetterboxParams, d: Derived, x0: number, x1: number, keep: number[][], note: string): Feature[] {
-  const out: Feature[] = [];
+/**
+ * Weatherboards across a face. Boards are laid out in WORLD heights (from the floor underside) so every
+ * part lines up: a part whose y = 0 sits at world height yOff gets the same board lines. Keep-out
+ * rectangles [x0,y0,x1,y1] (part coords) stay flat. h = part height (passes past it run into the margin).
+ */
+function weatherboards(p: LetterboxParams, d: Derived, x0: number, x1: number, keep: number[][], note: string, yOff = 0, h = Infinity): Feature[] {
+  const out: Feature[] = [], R = TOOLS.E016.d / 2;
   for (let i = 0; i < d.boards; i++) {
-    const yb = p.base + i * p.exposure, yt = yb + p.exposure;
+    const yb = p.base + i * p.exposure - yOff, yt = yb + p.exposure;
+    if (yt <= 0 || yb >= h) continue;
     const cut = keep.filter((k) => k[1] < yt && k[3] > yb).map((k) => [k[0], k[2]] as [number, number]);
-    for (const [s, e] of spans(x0, x1, cut)) boardPasses(p, yb, yt, s, e, out, `${note} board ${i + 1}`);
+    const band: Feature[] = [];
+    for (const [s, e] of spans(x0, x1, cut)) boardPasses(p, yb, yt, s, e, band, `${note} board ${i + 1}`);
+    out.push(...band.filter((f) => f.kind === 'pass' && f.a[1] > -R && f.a[1] < h + R));
   }
-  // shallow passes first, lap pass last (each board's passes are already shallow-last; sort deep->shallow is not needed)
   return out;
 }
 
 function windowFeatures(p: LetterboxParams, cx: number): Feature[] {
   const x0 = cx - p.winW / 2, x1 = cx + p.winW / 2, y0 = p.winSill, y1 = p.winSill + p.winH, ym = (y0 + y1) / 2;
-  const f: Feature[] = [];
   const panes = [rect(x0, ym + p.meetingRail / 2, x1, y1), rect(x0, y0, x1, ym - p.meetingRail / 2)];
-  for (const [i, pn] of panes.entries())
-    f.push(p.glazing === 'through'
-      ? { kind: 'through', tool: 'E016', depth: r2(p.T + 0.2), poly: pn, note: `window ${i ? 'lower' : 'upper'} sash (acrylic behind)` }
-      : { kind: 'pocket', tool: 'E016', depth: p.paneDepth, poly: pn, note: `window ${i ? 'lower' : 'upper'} sash` });
-  return f;
+  return panes.map((pn, i) => p.glazing === 'through'
+    ? { kind: 'through', tool: 'E016', depth: r2(p.T - p.onion), poly: pn, note: `window ${i ? 'lower' : 'upper'} sash (onion skin, acrylic behind)` } as Feature
+    : { kind: 'pocket', tool: 'E016', depth: p.paneDepth, poly: pn, note: `window ${i ? 'lower' : 'upper'} sash` } as Feature);
 }
 
-/** Board-and-batten gable: recessed bays between battens inside the triangle (inset by barge + band). */
-function gableBays(p: LetterboxParams, d: Derived, mirror: boolean): Feature[] {
+/** Board-and-batten gable: recessed bays between battens inside the triangle; keep = [x0,y0,x1,y1] stays flat (mail plate). */
+function gableBays(p: LetterboxParams, keep?: number[]): Feature[] {
   const out: Feature[] = [];
   const t = Math.tan(rad(p.pitch)), y0 = p.Hw + p.gableBand;
-  // inner triangle: rake lines inset by `barge` measured square to the rake
   const off = p.barge / Math.cos(rad(p.pitch));
   const topAt = (x: number) => p.Hw + Math.min(x, p.W - x) * t - off;
-  const plaque = { x0: p.W / 2 - p.plaqueW / 2, x1: p.W / 2 + p.plaqueW / 2, y1: y0 + p.plaqueH };
-  const n = Math.round(p.W / p.battenPitch);
-  const pitch = p.W / n;
+  const n = Math.round(p.W / p.battenPitch), pitch = p.W / n;
   for (let i = 0; i < n; i++) {
     const xa = i * pitch + p.battenW / 2, xb = (i + 1) * pitch - p.battenW / 2;
+    let yb = y0;
+    if (keep && xb > keep[0] && xa < keep[2]) yb = keep[3] + p.battenW;     // bay starts above the plate
     const ha = topAt(xa), hb = topAt(xb), hm = (xa < p.W / 2 && xb > p.W / 2) ? topAt(p.W / 2) : -1;
-    if (Math.max(ha, hb, hm) - y0 < TOOLS.E016.d + 2) continue;    // too small for the 8mm
-    const poly: Pt[] = [[xa, y0], [xb, y0], [xb, Math.max(hb, y0)]];
-    if (hm > 0) poly.push([p.W / 2, hm]);
-    poly.push([xa, Math.max(ha, y0)]);
-    let pl = poly.map(([x, y]) => [r2(x), r2(y)] as Pt).filter((q, k, a) => k === 0 || q[0] !== a[k - 1][0] || q[1] !== a[k - 1][1]);
-    // plaque (number board) stays flat: bays over it start above it
-    if (!mirror && xb > plaque.x0 && xa < plaque.x1) pl = pl.map(([x, y]) => [x, y === r2(y0) ? r2(plaque.y1 + p.battenW) : y] as Pt);
-    if (pl.length >= 3 && Math.max(...pl.map((q) => q[1])) - Math.min(...pl.map((q) => q[1])) >= TOOLS.E016.d + 2)
-      out.push({ kind: 'pocket', tool: 'E016', depth: p.bayDepth, poly: pl, note: `gable bay ${i + 1}` });
+    if (Math.max(ha, hb, hm) - yb < TOOLS.E016.d + 2) continue;
+    // clip the bay's sloped top to yb where the rake is lower than yb
+    const poly: Pt[] = [];
+    const pts: Pt[] = [[xa, Math.max(ha, yb)], ...(hm > 0 ? [[p.W / 2, hm] as Pt] : []), [xb, Math.max(hb, yb)]];
+    poly.push([xa, yb], [xb, yb]);
+    if (hb < yb) { const xc = p.W - (yb - p.Hw + off) / t; poly.push([Math.max(xa, Math.min(xb, xc)), yb]); }
+    for (const q of [...pts].reverse()) if (q[1] > yb) poly.push(q);
+    if (ha < yb) { const xc = (yb - p.Hw + off) / t; poly.push([Math.max(xa, Math.min(xb, xc)), yb]); }
+    const pl = poly.map(([x, y]) => [r2(x), r2(y)] as Pt).filter((q, k, a) => k === 0 || q[0] !== a[k - 1][0] || q[1] !== a[k - 1][1]);
+    const area = Math.abs(pl.reduce((a, q, k) => a + q[0] * pl[(k + 1) % pl.length][1] - pl[(k + 1) % pl.length][0] * q[1], 0)) / 2;
+    const ys = pl.map((q) => q[1]);
+    if (pl.length >= 3 && area > 200 && Math.max(...ys) - Math.min(...ys) > TOOLS.E016.d + 2) out.push({ kind: 'pocket', tool: 'E016', depth: p.bayDepth, poly: pl, note: `gable bay ${i + 1}` });
   }
+  return out;
+}
+
+/** Equilateral pointed arch over [a, b] springing at s: points from (a, s) over the peak to (b, s). */
+function gothic(a: number, b: number, s: number, n = 8): Pt[] {
+  const w = b - a, out: Pt[] = [];
+  for (let k = 0; k <= n; k++) { const th = Math.PI - (Math.PI / 3) * (k / n); out.push([r2(b + w * Math.cos(th)), r2(s + w * Math.sin(th))]); }
+  for (let k = 1; k <= n; k++) { const th = Math.PI / 3 - (Math.PI / 3) * (k / n); out.push([r2(a + w * Math.cos(th)), r2(s + w * Math.sin(th))]); }
   return out;
 }
 
 export function buildParts(p: LetterboxParams = DEFAULTS): { parts: Part[]; d: Derived } {
   const d = derive(p);
-  const T = p.T, cut = r2(T + 0.2), W = p.W;
-  const pent: Pt[] = [[0, 0], [W, 0], [W, p.Hw], [W / 2, r2(d.apexY)], [0, p.Hw]];
+  const T = p.T, cut = r2(T + 0.2), skin = r2(T - p.onion), W = p.W, cx = W / 2, P = d.porch;
+  const pent: Pt[] = [[0, 0], [W, 0], [W, p.Hw], [r2(cx), r2(d.apexY)], [0, p.Hw]];
   const parts: Part[] = [];
   const bb = (o: Pt[]): [number, number] => [r2(Math.max(...o.map((q) => q[0])) - Math.min(...o.map((q) => q[0]))), r2(Math.max(...o.map((q) => q[1])) - Math.min(...o.map((q) => q[1])))];
+  const plate = [cx - p.plateW / 2, (d.slotY0 + d.slotY1) / 2 - p.plateH / 2, cx + p.plateW / 2, (d.slotY0 + d.slotY1) / 2 + p.plateH / 2];
 
   // ---------- FRONT ----------
   {
     const f: Feature[] = [];
-    const cx = W / 2, wl = cx - p.winX, wr = cx + p.winX;
-    const porchHalf = p.doorW / 2 + p.porchGap + p.porchPost;
+    const wl = cx - p.winX, wr = cx + p.winX;
     const winKeep = (c: number) => [c - p.winW / 2 - p.winFrame, p.winSill - p.winFrame - 4, c + p.winW / 2 + p.winFrame, p.winSill + p.winH + p.winFrame];
-    const keep = [winKeep(wl), winKeep(wr), [cx - porchHalf, 0, cx + porchHalf, p.porchH + 2]];
-    f.push({ kind: 'through', tool: 'E019', depth: cut, poly: rect(r2(cx - p.slotW / 2), r2(d.slotY0), r2(cx + p.slotW / 2), r2(d.slotY1)), note: 'mail slot (R8 corners)' });
-    f.push(...gableBays(p, d, false));
+    const keep = [winKeep(wl), winKeep(wr), [cx - P.FW / 2 - 1, 0, cx + P.FW / 2 + 1, P.y1 + p.archOv + 1]];
+    f.push({ kind: 'through', tool: 'E019', depth: cut, poly: rect(cx - p.slotW / 2, d.slotY0, cx + p.slotW / 2, d.slotY1), note: 'mail slot (R8 corners, under the brass plate)' });
+    f.push({ kind: 'through', tool: 'E016', depth: skin, poly: rect(P.x0, P.y0, P.x1, P.y1), note: 'porch opening (onion skin, knock out)' });
+    f.push(...gableBays(p, plate));
     f.push(...windowFeatures(p, wl), ...windowFeatures(p, wr));
-    // door: recessed glazed top panel + two lower panels as 3mm grooves, knob pilot
-    const dx0 = cx - p.doorW / 2, dx1 = cx + p.doorW / 2, dy0 = p.base, dy1 = p.base + p.doorH;
-    f.push({ kind: 'pocket', tool: 'E016', depth: 1.5, poly: rect(dx0, dy0, dx1, dy1), note: 'door recess (set back in the porch)' });
-    f.push({ kind: 'pocket', tool: 'E016', depth: 3, poly: rect(dx0 + 8, dy1 - 8 - p.doorH * 0.3, dx1 - 8, dy1 - 8), note: 'door glass' });
-    const gy0 = dy0 + 10, gy1 = dy1 - 16 - p.doorH * 0.3, gx = [dx0 + 9, cx - 3, cx + 3, dx1 - 9];
-    for (const [a, b] of [[gx[0], gx[1]], [gx[2], gx[3]]]) {
-      const q = rect(r2(a), r2(gy0), r2(b), r2(gy1));
-      for (let k = 0; k < 4; k++) f.push({ kind: 'groove', tool: 'E017', depth: 2.5, a: q[k], b: q[(k + 1) % 4], note: 'door panel' });
-    }
-    f.push({ kind: 'hole', tool: 'E022', depth: 5, c: [r2(dx1 - 7), r2(dy0 + p.doorH * 0.48)], r: 1.5, note: 'door knob pilot (brass pin)' });
     f.push(...weatherboards(p, d, ...runOff(p, 0, W), keep, 'front'));
     f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: pent, note: 'cut out (outside the line, last)' });
     parts.push({ id: 'front', name: 'Front', qty: 1, thick: T, outline: pent, features: f, cnc: true, blank: 'own', size: bb(pent),
-      notes: ['Number "30" goes on the flat plaque at the bottom of the gable (V-carve later, or brass numerals).'] });
+      notes: ['Brass MAIL plate screwed over the slot (gravity flap only: NZ Post says no spring flaps), bed it in silicone at the top edge.'] });
+  }
+
+  // ---------- BACK (fixed, with the rear door opening) ----------
+  {
+    const f: Feature[] = [];
+    f.push({ kind: 'through', tool: 'E016', depth: skin, poly: rect(d.bd.x0, d.bd.y0, d.bd.x1, d.bd.y1), note: 'rear door opening, R4 corners (onion skin, knock out)' });
+    f.push(...gableBays(p));
+    f.push(...weatherboards(p, d, ...runOff(p, 0, W), [], 'back'));
+    f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: pent, note: 'cut out' });
+    parts.push({ id: 'back', name: 'Back', qty: 1, thick: T, outline: pent, features: f, cnc: true, blank: 'own', size: bb(pent),
+      notes: ['Door stop strips glued inside round the opening, lapping it by 8.'] });
+    const dw = p.bdW - 2 * p.bdGap, dh = p.bdH - 2 * p.bdGap, o = rect(0, 0, dw, dh);
+    const df = [...weatherboards(p, d, ...runOff(p, 0, dw), [], 'rear door', d.bd.y0 + p.bdGap, dh)];
+    df.push({ kind: 'profile', tool: 'E019', depth: cut, poly: o, note: 'cut out' });
+    parts.push({ id: 'back-door', name: 'Rear door', qty: 1, thick: T, outline: o, features: df, cnc: true, blank: 'own', size: bb(o),
+      notes: [`${p.bdGap} clearance a side (sealed and painted MDF/ply barely moves). Boards line up with the wall. Two 50 brass butt hinges surface-mounted on one side, brass barrel bolt on the other.`] });
   }
 
   // ---------- SIDES ----------
@@ -251,98 +292,125 @@ export function buildParts(p: LetterboxParams = DEFAULTS): { parts: Part[]; d: D
       const f: Feature[] = [...weatherboards(p, d, ...runOff(p, 0, L), [], side)];
       f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: o, note: 'cut out' });
       parts.push({ id: `side-${side}`, name: `Side ${side}`, qty: 1, thick: T, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
-        notes: [`Fits between front and back; boards line up with the front (same exposure from the bottom).`] });
+        notes: ['Fits between front and back; boards line up with them (same exposure from the floor underside).'] });
     }
-    // flush the board heights: front boards start at p.base, sides too (floor underside = 0 on both)
   }
 
   // ---------- FLOOR ----------
   {
     const o = rect(0, 0, W - 2 * T, d.sideLen), f: Feature[] = [];
-    const ix = 30, iy = 30;
-    for (const [x, y] of [[ix, iy], [W - 2 * T - ix, iy], [ix, d.sideLen - iy], [W - 2 * T - ix, d.sideLen - iy]])
+    for (const [x, y] of [[30, 30], [W - 2 * T - 30, 30], [30, 160], [W - 2 * T - 30, 160]])
       f.push({ kind: 'hole', tool: 'E025', depth: cut, c: [r2(x), r2(y)], r: 5, note: 'drain' });
     f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: o, note: 'cut out' });
     parts.push({ id: 'floor', name: 'Floor', qty: 1, thick: T, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
-      notes: ['Sits between the sides on cleats, bottom flush. Screw down into the post plate from inside.'] });
+      notes: ['Between the sides on cleats, bottom flush. y = 0 is the back edge. Drains clear of the porch. Screw down into the post plate.'] });
   }
 
-  // ---------- BACK: door (wall height) + fixed gable ----------
+  // ---------- PORCH (recessed box behind the arches) ----------
   {
-    const o = rect(0, 0, W, p.Hw), f: Feature[] = [];
-    f.push({ kind: 'pocket', tool: 'E016', depth: cut, poly: circlePoly(W / 2, p.Hw - 40, 9.75, 24), note: 'cam lock hole 19.5 (check the lock you buy)' });
+    const ph = P.y1 + T - T;        // porch walls stand on the box floor (world y = T) up to the ceiling top
+    // back wall with the door
+    const bw = P.backW, o = rect(0, 0, bw, ph), f: Feature[] = [];
+    const dx0 = bw / 2 - p.doorW / 2, dx1 = bw / 2 + p.doorW / 2, dy0 = P.y0 - T, dy1 = dy0 + p.doorH;
+    f.push({ kind: 'pocket', tool: 'E016', depth: 1.5, poly: rect(dx0, dy0, dx1, dy1), note: 'door recess' });
+    const gl = dy1 - 8 - p.doorH * 0.3;
+    for (const [a, b] of [[dx0 + 8, bw / 2 - 2], [bw / 2 + 2, dx1 - 8]]) f.push({ kind: 'pocket', tool: 'E016', depth: 3, poly: rect(a, gl, b, dy1 - 8), note: 'door glass' });
+    const gy0 = dy0 + 10, gy1 = gl - 8;
+    for (const [a, b] of [[dx0 + 9, bw / 2 - 3], [bw / 2 + 3, dx1 - 9]]) {
+      const q = rect(a, gy0, b, gy1);
+      for (let k = 0; k < 4; k++) f.push({ kind: 'groove', tool: 'E017', depth: 2.5, a: q[k], b: q[(k + 1) % 4], note: 'door panel' });
+    }
+    f.push({ kind: 'hole', tool: 'E022', depth: 5, c: [r2(dx1 - 7), r2(dy0 + p.doorH * 0.45)], r: 1.5, note: 'door knob pilot (brass pin)' });
+    f.push(...weatherboards(p, d, ...runOff(p, 0, bw), [[dx0 - 8, 0, dx1 + 8, dy1 + 10]], 'porch back', T, ph));
     f.push({ kind: 'profile', tool: 'E019', depth: cut, poly: o, note: 'cut out' });
-    parts.push({ id: 'back-door', name: 'Back door', qty: 1, thick: T, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
-      notes: ['Hung on a stainless piano hinge on one side edge, cam lock at the top centre.', 'Plain back (set boardsOnBack later if wanted).'] });
-    const g: Pt[] = [[0, 0], [W, 0], [W / 2, r2(d.rise)]];
-    parts.push({ id: 'back-gable', name: 'Back gable', qty: 1, thick: T, outline: g, cnc: true, blank: 'own', size: bb(g),
-      features: [{ kind: 'profile', tool: 'E019', depth: cut, poly: g, note: 'cut out' }],
-      notes: ['Fixed, set in by T behind the door line; sits on the sides and the top rail, roof screwed down into it.'] });
+    parts.push({ id: 'porch-back', name: 'Porch back wall', qty: 1, thick: T, outline: o, features: f, cnc: true, blank: 'smalls', size: bb(o),
+      notes: [`Set back ${p.porchDepth} behind the front face, wider than the opening by T each side so the porch sides butt into it. House number 30 (brass) beside the door.`] });
+    // sides
+    const sl = p.porchDepth - T, so = rect(0, 0, sl, ph);
+    const sf = [...weatherboards(p, d, ...runOff(p, 0, sl), [], 'porch side', T, ph), { kind: 'profile', tool: 'E019', depth: cut, poly: so, note: 'cut out' } as Feature];
+    parts.push({ id: 'porch-side', name: 'Porch side', qty: 2, thick: T, outline: so, features: sf, cnc: true, blank: 'smalls', size: bb(so),
+      notes: ['Behind the front panel, inner face flush with the opening edge, standing on the box floor.'] });
+    // floor: wide front band past the wall, narrow tongue into the porch
+    const fw = P.FW + 10, a = (fw - p.porchW) / 2, pr = p.floorProj;
+    const fo: Pt[] = [[0, 0], [fw, 0], [fw, pr], [r2(fw - a), pr], [r2(fw - a), pr + p.porchDepth], [r2(a), pr + p.porchDepth], [r2(a), pr], [0, pr]];
+    parts.push({ id: 'porch-floor', name: 'Porch floor', qty: 1, thick: T, outline: fo, cnc: true, blank: 'smalls', size: bb(fo),
+      features: [
+        ...Array.from({ length: Math.floor(p.porchW / 12) }, (_, k) => ({ kind: 'groove', tool: 'E017', depth: 0.8, a: [r2(a + 6 + k * 12), 0], b: [r2(a + 6 + k * 12), pr + p.porchDepth], note: 'deck board line' } as Feature)).filter((g) => g.kind === 'groove' && g.a[0] < fw - a - 3),
+        { kind: 'profile', tool: 'E019', depth: cut, poly: fo, note: 'cut out' }],
+      notes: [`Sits on the box floor (top at world ${2 * T}), front band projects ${pr} past the wall like the photo's porch deck. Paint darker grey.`] });
+    parts.push({ id: 'porch-ceiling', name: 'Porch ceiling', qty: 1, thick: T, outline: rect(0, 0, p.porchW, sl), cnc: false, size: [p.porchW, r2(sl)], features: [],
+      notes: ['Saw. Between the porch sides, underside flush with the top of the opening.'] });
+    // gothic arch frame (thin sheet), applied over the opening
+    const FW = P.FW, FH = P.frameH, post = p.archPost, ov = p.archOv;
+    const tot = p.porchW - 4 * post, cw = tot / (1 + 2 * p.archNarrow), nw = cw * p.archNarrow;
+    const peak = p.porchH - p.archBeam, spring = peak - cw * Math.sin(Math.PI / 3);
+    const xs: [number, number][] = []; let x = ov + post;
+    for (const w of [nw, cw, nw]) { xs.push([x, x + w]); x += w + post; }
+    const ao: Pt[] = [[0, 0]];
+    for (const [a1, b1] of xs) ao.push([r2(a1), 0], ...gothic(a1, b1, spring), [r2(b1), 0]);
+    ao.push([r2(FW), 0], [r2(FW), r2(FH)], [0, r2(FH)]);
+    const thin = r2(p.thinT - p.onion);
+    parts.push({ id: 'arch-frame', name: 'Gothic arch frame', qty: 1, thick: p.thinT, outline: ao, cnc: true, blank: 'thin', size: bb(ao),
+      features: [{ kind: 'profile', tool: 'E017', depth: thin, poly: ao, note: 'cut out incl. the three arches (onion skin); 3mm so the arch points come out sharp (R1.5)' }],
+      notes: [`One piece: 4 posts ${post} wide, centre arch ${r2(cw)} and side arches ${r2(nw)} wide, equilateral pointed arches. Glue over the opening (laps the wall ${ov}), posts stand on the porch floor.`] });
+    // porch hood: corrugated, sloped, on the frame top
+    const hw = FW + 16, hl = r2(p.hoodD / Math.cos(rad(p.hoodPitch))), ho = rect(0, 0, hw, hl), hf: Feature[] = [];
+    if (p.roofStyle === 'corrugated') for (const [xx, dep] of corrugation(p).passes(hw)) hf.push({ kind: 'pass', tool: p.corrTool, depth: dep, a: [xx, -4], b: [xx, r2(hl + 4)], note: 'corrugation' });
+    hf.push({ kind: 'profile', tool: 'E019', depth: cut, poly: ho, note: 'cut out' });
+    parts.push({ id: 'porch-hood', name: 'Porch hood', qty: 1, thick: T, outline: ho, features: hf, cnc: true, blank: 'smalls', size: bb(ho),
+      notes: [`Corrugated like the roof, ${p.hoodPitch} deg fall, back edge bevelled to sit on the wall above the frame, flashed with silicone.`] });
+  }
+
+  // ---------- WINDOW AWNINGS ----------
+  {
+    const aw = p.winW + 2 * p.winFrame + 12, al = r2(p.awnD / Math.cos(rad(p.awnPitch)));
+    parts.push({ id: 'awning', name: 'Window awning', qty: 2, thick: 6, outline: rect(0, 0, aw, al), cnc: false, size: [r2(aw), al], features: [],
+      notes: [`Saw: 6 ply/MDF ${r2(aw)} x ${al}, ${p.awnPitch} deg fall, back edge bevelled, on two brackets above each window.`] });
+    const bw = p.awnD - 4, bh = r2(p.awnD * 0.9);
+    const bo: Pt[] = [[0, 0], [0, bh], [bw, bh]];
+    for (let k = 1; k < 8; k++) { const th = (Math.PI / 2) * (k / 8); bo.push([r2(bw - bw * Math.sin(th)), r2(bh * Math.cos(th))]); }
+    parts.push({ id: 'bracket', name: 'Awning bracket', qty: 4, thick: p.thinT, outline: bo, cnc: true, blank: 'thin', size: bb(bo),
+      features: [{ kind: 'profile', tool: 'E017', depth: r2(p.thinT - p.onion), poly: bo, note: 'cut out (onion skin)' }],
+      notes: ['Curved knee brackets, two under each awning, on the window frame line.'] });
   }
 
   // ---------- ROOF (2 identical) ----------
   {
     const Lw = d.roofWidth, Ls = r2(d.roofSlope), o = rect(0, 0, Lw, Ls), f: Feature[] = [], rT = p.roofT;
     if (p.roofStyle === 'corrugated') {
-      const c = corrugation(p), R = TOOLS[p.corrTool].d / 2;
-      // passes run down the slope (like the iron), off both ends into the blank margin
-      const ya = -R - 1, yb = Ls + R + 1;
-      for (const [x, dep] of c.passes(Lw)) f.push({ kind: 'pass', tool: p.corrTool, depth: dep, a: [x, r2(ya)], b: [x, r2(yb)], note: 'corrugation' });
+      const R = TOOLS[p.corrTool].d / 2;
+      for (const [x, dep] of corrugation(p).passes(Lw)) f.push({ kind: 'pass', tool: p.corrTool, depth: dep, a: [x, r2(-R - 1)], b: [x, r2(Ls + R + 1)], note: 'corrugation' });
     } else {
-      const n = Math.floor(Lw / p.roofRib);
-      const x0 = (Lw - (n - 1) * p.roofRib) / 2;
+      const n = Math.floor(Lw / p.roofRib), x0 = (Lw - (n - 1) * p.roofRib) / 2;
       for (let i = 0; i < n; i++) { const x = r2(x0 + i * p.roofRib); f.push({ kind: 'groove', tool: 'E017', depth: p.ribDepth, a: [x, 0], b: [x, Ls], note: 'longrun rib' }); }
     }
     f.push({ kind: 'profile', tool: 'E019', depth: r2(rT + 0.2), poly: o, note: 'cut out' });
     parts.push({ id: 'roof', name: 'Roof panel', qty: 2, thick: rT, outline: o, features: f, cnc: true, blank: 'own', size: bb(o),
-      notes: ['x along the ridge, y up the slope (eave at y=0). Corrugations run down the slope and out at both ends like the real iron.', 'Ridge: the two panels meet at the inside face; cap the V with a bent zinc/alu flashing bedded in sealant.'] });
+      notes: ['x along the ridge, y up the slope (eave at y=0). Corrugations run down the slope and out at both ends like the real iron.', 'Ridge: bent zinc/alu ridge flashing bedded in roofing silicone.'] });
   }
 
-  // ---------- SMALLS (one blank, onion skin) ----------
+  // ---------- SAW / HAND PARTS ----------
   {
-    const skin = r2(T - p.onion);
-    // porch frame: posts + beam with a pointed-arch opening, glued over the door
-    const pw = p.doorW + 2 * (p.porchGap + p.porchPost), ph = p.porchH - p.base;
-    const outer = rect(0, 0, pw, ph);
-    const ox0 = p.porchPost, ox1 = pw - p.porchPost, springY = ph - p.porchBeam - 22, topY = ph - p.porchBeam;
-    const arch: Pt[] = [[ox0, 0], [ox1, 0], [ox1, springY]];
-    const halfW = (ox1 - ox0) / 2;
-    for (let k = 1; k <= 8; k++) { // right half of a two-centred (gothic) arch
-      const tt = k / 8; arch.push([r2(ox1 - halfW * (1 - Math.cos(tt * Math.PI / 2)) ), r2(springY + (topY - springY) * Math.sin(tt * Math.PI / 2))]);
-    }
-    for (let k = 7; k >= 0; k--) { const tt = k / 8; arch.push([r2(ox0 + halfW * (1 - Math.cos(tt * Math.PI / 2))), r2(springY + (topY - springY) * Math.sin(tt * Math.PI / 2))]); }
-    parts.push({ id: 'porch', name: 'Porch frame', qty: 1, thick: T, outline: outer, cnc: true, blank: 'smalls', size: bb(outer),
-      features: [{ kind: 'through', tool: 'E016', depth: skin, poly: arch, note: 'arch opening (onion skin)' }, { kind: 'profile', tool: 'E016', depth: skin, poly: outer, note: 'cut out (onion skin)' }],
-      notes: ['Glued on the front over the door, bottom on the skirt line. Paint white like the photo.'] });
-    // porch canopy: flat block over the beam
-    const cw = pw + 16, cnp = rect(0, 0, cw, 12);
-    parts.push({ id: 'canopy', name: 'Porch canopy', qty: 1, thick: T, outline: cnp, cnc: false, size: bb(cnp), features: [],
-      notes: ['Table saw: strip T x 12 x ' + r2(cw) + ', top edge bevelled ~10 deg; glued on top of the porch beam, projecting T.'] });
-    // window hoods
-    const hw = p.winW + 2 * p.winFrame + 10, hood = rect(0, 0, hw, 8);
-    parts.push({ id: 'hood', name: 'Window hood', qty: 2, thick: T, outline: hood, cnc: false, size: bb(hood), features: [],
-      notes: ['Table saw: strip T x 8 x ' + r2(hw) + ', glued just above each window frame.'] });
-    // window sills
-    const sw = p.winW + 2 * p.winFrame + 8, sill = rect(0, 0, sw, 5);
-    parts.push({ id: 'sill', name: 'Window sill', qty: 2, thick: 9, outline: sill, cnc: false, size: bb(sill), features: [],
-      notes: ['Table saw: 9 x 5 x ' + r2(sw) + ' under each window.'] });
-    // chimney: two layers laminated, bottom cut to the roof pitch
     if (p.chimney) {
       const cwid = p.chimneyW, t = Math.tan(rad(p.pitch)), up = p.chimneyUp;
       const ch: Pt[] = [[0, 0], [cwid, r2(cwid * t)], [cwid, r2(cwid * t + up)], [0, r2(cwid * t + up)]];
       parts.push({ id: 'chimney', name: 'Chimney layer', qty: 2, thick: T, outline: ch, cnc: true, blank: 'smalls', size: bb(ch),
         features: [{ kind: 'profile', tool: 'E016', depth: skin, poly: ch, note: 'cut out (onion skin), bottom at roof pitch' }],
-        notes: ['Glue two layers face to face (36 thick), sit on the right roof slope ' + p.chimneyX + ' out from the ridge line.', 'Two 10mm dowel pots: drill by hand after glue-up, or add an E025 hole on the top layer.'] });
+        notes: ['Two layers glued face to face, on the right roof slope.'] });
     }
-    // cleats and rail (saw)
-    parts.push({ id: 'cleat', name: 'Corner cleat', qty: 4, thick: 18, outline: rect(0, 0, 18, p.Hw - 2 * T), cnc: false, size: [18, r2(p.Hw - 2 * T)], features: [],
-      notes: ['18 x 18 H3.2 pine, front inside corners (2) and under the floor edges (2, length ' + r2(W - 2 * T) + ').'] });
-    parts.push({ id: 'facing', name: 'Corner facing', qty: 4, thick: p.facingT, outline: rect(0, 0, p.facing, p.Hw - p.base), cnc: false, size: [p.facing, r2(p.Hw - p.base)], features: [],
-      notes: ['Front corners: one strip on the front face, one on the side face (covers the front panel edge), like the real facings over the board ends. Skirt band left clear.'] });
-    parts.push({ id: 'rail', name: 'Back top rail', qty: 1, thick: T, outline: rect(0, 0, W - 2 * T, 40), cnc: false, size: [r2(W - 2 * T), 40], features: [],
-      notes: ['Between the sides at the back, top flush with the side tops; the door shuts against it, the back gable sits on it.'] });
+    const dl = r2((140) / Math.cos(rad(30)));
+    parts.push({ id: 'deflector', name: 'Mail deflector', qty: 1, thick: 6, outline: rect(0, 0, W - 2 * T, dl), cnc: false, size: [W - 2 * T, dl], features: [],
+      notes: ['6 ply, between the sides under the slot, falling 30 deg to the back so mail slides off the porch top to the floor behind it.'] });
+    parts.push({ id: 'cleat', name: 'Corner cleat', qty: 4, thick: 18, outline: rect(0, 0, 18, p.Hw - T), cnc: false, size: [18, r2(p.Hw - T)], features: [],
+      notes: ['18 x 18 H3.2 pine, all four inside corners.'] });
+    parts.push({ id: 'floor-cleat', name: 'Floor cleat', qty: 2, thick: 18, outline: rect(0, 0, 18, d.sideLen), cnc: false, size: [18, d.sideLen], features: [],
+      notes: ['Along the inside bottom of each side, the floor sits on them.'] });
+    parts.push({ id: 'facing', name: 'Corner facing', qty: 8, thick: p.facingT, outline: rect(0, 0, p.facing, p.Hw - p.base), cnc: false, size: [p.facing, r2(p.Hw - p.base)], features: [],
+      notes: ['All four corners, a strip on each face (one covers the other\'s edge), over the board ends. Skirt band left clear.'] });
+    parts.push({ id: 'door-stop', name: 'Rear door stop', qty: 1, thick: 9, outline: rect(0, 0, 2 * (p.bdW + p.bdH) + 40, 20), cnc: false, size: [r2(2 * (p.bdW + p.bdH) + 40), 20], features: [],
+      notes: ['9 x 20 strip cut into 4, glued inside the back round the opening, lapping it 8.'] });
     parts.push({ id: 'plate', name: 'Post plate', qty: 1, thick: T, outline: rect(0, 0, 160, 160), cnc: false, size: [160, 160], features: [],
-      notes: ['On top of a 100x100 post, top at ' + r2(d.postTop) + ' above ground, puts the slot centre at ' + p.slotHeightTarget + '.'] });
+      notes: [`On a 100x100 H4 post, top ${r2(d.postTop)} above the ground, puts the slot centre at ${p.slotHeightTarget}. Post length = that + 600 in concrete.`] });
   }
   return { parts, d };
 }
@@ -380,7 +448,7 @@ function circlePoly(cx: number, cy: number, r: number, n: number): Pt[] {
 // ---------------------------------------------------------------- outputs
 
 export function cutList(parts: Part[]): string {
-  const rows = parts.map((q) => `| ${q.name} | ${q.qty} | ${q.size[0]} x ${q.size[1]} x ${q.thick} | ${q.cnc ? (q.blank === 'smalls' ? 'CNC (smalls blank)' : 'CNC') : 'saw / hand'} |`);
+  const rows = parts.map((q) => `| ${q.name} | ${q.qty} | ${q.size[0]} x ${q.size[1]} x ${q.thick} | ${q.cnc ? (q.blank === 'smalls' ? 'CNC (smalls blank)' : q.blank === 'thin' ? 'CNC (thin sheet blank)' : 'CNC') : 'saw / hand'} |`);
   return ['| Part | Qty | Size (L x W x T) | Made on |', '|---|---|---|---|', ...rows].join('\n');
 }
 
