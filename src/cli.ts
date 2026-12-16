@@ -7,6 +7,7 @@
  *   safe <file.pgmx>                                file-health checks Maestro cares about
  *   generate <job.json> <masters.json> <outDir> [--height-hand LH|RH]
  *   panels <parts.json> <plan.json|-> <outDir> --base <TestingDoorReal.pgmx> --template <Beta-Optimised - Final.pgmx> (old name: --itm) --apex <APEX Passage.pgmx>
+ *   letterbox <outDir> [--W 420 --Hw 300 --pitch 22 ...any LetterboxParams key]   parts, cut list, DXF, program sheets
  *   stair <out.pgmx> --base <TestingDoorReal.pgmx> --template <stair-test.pgmx> [--saw <stair-sawcuts.pgmx>] --rise 2700 [--tread 32 --riser 18 --width 290 --thick 42 --going --risers --nosing]
  */
 import { readPgmx, getXml } from './engine/archive';
@@ -21,6 +22,7 @@ import { writePgmx } from './engine/archive';
 import { assertSafe } from './engine/validate';
 import { loadTemplates } from './ops/cabinet';
 import { stringerProgram } from './ops/stairProgram';
+import * as LB from './ops/letterbox';
 import { partPrograms, sawPrograms, stripPrograms, type Part, type PlanJSON, type Program } from './ops/panelJob';
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -54,6 +56,20 @@ try {
     for (const p of parts) for (const pr of partPrograms(p, base, tp)) write('parts', pr);
     if (plan) for (const pr of sawPrograms(plan, base, tp)) write('saw', pr);
     writeFileSync(path.join(out, 'index.json'), JSON.stringify({ programs: index, strips: plan ? [...stripPrograms(plan)] : [] }, null, 1));
+  } else if (cmd === 'letterbox') {
+    const p: Record<string, unknown> = { ...LB.DEFAULTS };
+    for (let i = 1; i < args.length; i += 2) { const k = args[i].replace(/^--/, ''); if (!(k in p)) throw new Error('unknown parameter ' + k);
+      p[k] = typeof p[k] === 'number' ? +args[i + 1] : typeof p[k] === 'boolean' ? args[i + 1] === 'true' : args[i + 1]; }
+    const out = args[0]; mkdirSync(path.join(out, 'dxf'), { recursive: true }); mkdirSync(path.join(out, 'program-sheets'), { recursive: true });
+    const { parts, d } = LB.buildParts(p as unknown as LB.LetterboxParams);
+    for (const q of parts.filter((x) => x.cnc)) {
+      writeFileSync(path.join(out, 'dxf', `${q.id}.dxf`), LB.toDxf(q));
+      writeFileSync(path.join(out, 'program-sheets', `${q.id}.svg`), LB.programSvg(q, `${q.name} x${q.qty}  ${q.size[0]} x ${q.size[1]} x ${q.thick}`));
+    }
+    const probs = [...d.warnings, ...LB.toolCheck(parts)];
+    writeFileSync(path.join(out, 'parameters.json'), JSON.stringify(p, null, 2));
+    writeFileSync(path.join(out, 'cut-list.md'), `# Letterbox cut list\n\n${LB.cutList(parts)}\n\nInside ${d.inner.map(Math.round).join(' x ')} (W x D x H). Slot ${p.slotW} x ${p.slotH}. Post top ${d.postTop.toFixed(0)} above ground.\n\n${probs.map((x) => '- WARNING ' + x).join('\n')}\n`);
+    console.log(LB.cutList(parts)); for (const w of probs) console.log('WARNING ' + w);
   } else if (cmd === 'stair') {
     const baseA = readPgmx(flag('--base')!); const base = getXml(baseA);
     const num = (n: string, d?: number) => { const v = flag(n); return v === undefined ? d : +v; };
