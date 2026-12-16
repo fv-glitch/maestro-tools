@@ -98,3 +98,10 @@ Hinges in the APEX masters (checker output): centre pocket+screws 0.4 low on the
 (door centre hinge is a fixed 945.4, jamb Hinge C is a fixed 945); top pocket +0.2 (door follows
 dx1-150-89.2, jamb is a fixed 1741 so it drifts when the door is not 1980); bottom screws -0.1.
 Fix pending the owner's go-ahead.
+
+## Letterbox (src/ops/letterbox.ts) - design + DXF only
+
+- Parametric weatherboard letterbox (30 Cambridge St, styled on Shane's reference photos: recessed gothic-arch porch, MAIL plate slot in the gable, boarded rear door). `letterbox <outDir> [--key value]` writes cut list,
+  one DXF per CNC part (layers KIND_TOOL_Z-depth) and program sheets; scripts/letterbox/build.mjs bundles the 3D viewer.
+- One face machined per panel (outside), joints glue + screws into cleats: no flip programs. Board passes (E016) run off the part
+  edge into the blank margin; applied corner facings cover the ends. No .pgmx yet: build from proven steps on the Maestro PC.
